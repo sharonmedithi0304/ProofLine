@@ -3,6 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { ChangeEvent, DragEvent, useEffect, useRef, useState } from "react";
+import { Finding, runDemoAnalysis } from "@/lib/proofline";
 
 type SubmissionMethod = "images" | "pdf" | "text";
 
@@ -49,7 +50,6 @@ function TextIcon() {
 }
 
 export default function VerifyPage() {
-  const [theme, setTheme] = useState<"light" | "dark">("light");
   const [method, setMethod] = useState<SubmissionMethod>("images");
   const [images, setImages] = useState<ImageFile[]>([]);
   const [pdf, setPdf] = useState<File | null>(null);
@@ -59,31 +59,15 @@ export default function VerifyPage() {
   const [textError, setTextError] = useState("");
   const [dragging, setDragging] = useState(false);
   const [reviewing, setReviewing] = useState(false);
+  const [findings, setFindings] = useState<Finding[]>([]);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const pdfInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    const savedTheme = window.localStorage.getItem("proofline-theme");
-    if (savedTheme === "dark") {
-      document.documentElement.dataset.theme = "dark";
-      const frame = window.requestAnimationFrame(() => setTheme("dark"));
-      return () => window.cancelAnimationFrame(frame);
-    }
-    document.documentElement.dataset.theme = "light";
-  }, []);
 
   useEffect(() => {
     return () => {
       images.forEach((item) => URL.revokeObjectURL(item.previewUrl));
     };
   }, [images]);
-
-  function toggleTheme() {
-    const nextTheme = theme === "light" ? "dark" : "light";
-    setTheme(nextTheme);
-    document.documentElement.dataset.theme = nextTheme;
-    window.localStorage.setItem("proofline-theme", nextTheme);
-  }
 
   function addImages(fileList: FileList | null) {
     if (!fileList) return;
@@ -154,6 +138,8 @@ export default function VerifyPage() {
       setPdfError("Add a PDF document.");
       return;
     }
+    const content = method === "text" ? text : method === "pdf" ? `PDF document: ${pdf?.name || ""}` : `Image submission: ${images.map((item) => item.file.name).join(", ")}`;
+    setFindings(runDemoAnalysis(content, method === "images" ? "Image" : method === "pdf" ? "PDF" : "Text"));
     setReviewing(true);
   }
 
@@ -167,10 +153,7 @@ export default function VerifyPage() {
           </div>
           <div className="verify-header-actions">
             <Link className="back-link" href="/">← Back to sign in</Link>
-            <button type="button" className="theme-toggle" onClick={toggleTheme} aria-label={`Switch to ${theme === "light" ? "Dark" : "Light"} Mode`}>
-              <span className="theme-track" data-active={theme}><span className="theme-thumb" /></span>
-              <span>{theme === "light" ? "Light" : "Dark"} Mode</span>
-            </button>
+            <span className="secure-status"><span /> Guest session</span>
           </div>
         </header>
 
@@ -209,9 +192,23 @@ export default function VerifyPage() {
             <div className="processing-note">
               <span aria-hidden="true">i</span>
               <div>
-                <strong>Assessment is not connected yet</strong>
-                <p>Your submission is held in this page session. When the verification engine is available, this information will be assessed against evidence. No result has been generated.</p>
+                <strong>DEMO ANALYSIS — Simulated verification</strong>
+                <p>This result uses deterministic demonstration rules only. It is not live AI, OCR, web research, or a human approval.</p>
               </div>
+            </div>
+            <div className="finding-list">
+              {findings.map((finding) => (
+                <article className="finding-card" key={finding.id}>
+                  <div className="finding-top"><span className={`severity ${finding.severity.toLowerCase()}`}>{finding.severity}</span><span>{finding.category}</span></div>
+                  <h2>{finding.title}</h2>
+                  <p className="finding-verdict">{finding.verdict} · {finding.confidence}% confidence</p>
+                  <p>{finding.explanation}</p>
+                  <div className="finding-guideline"><strong>Guideline:</strong> {finding.guidelineTitle}</div>
+                  <div className="finding-guideline"><strong>Demo evidence:</strong> {finding.evidenceTitle}</div>
+                  <div className="correction"><strong>Suggested correction</strong><p>{finding.correction}</p></div>
+                  <small>{finding.automatedAssessment}</small>
+                </article>
+              ))}
             </div>
 
             <div className="review-actions">
@@ -233,10 +230,7 @@ export default function VerifyPage() {
         </div>
         <div className="verify-header-actions">
           <Link className="back-link" href="/">← Back to sign in</Link>
-          <button type="button" className="theme-toggle" onClick={toggleTheme} aria-label={`Switch to ${theme === "light" ? "Dark" : "Light"} Mode`}>
-            <span className="theme-track" data-active={theme}><span className="theme-thumb" /></span>
-            <span>{theme === "light" ? "Light" : "Dark"} Mode</span>
-          </button>
+          <span className="secure-status"><span /> Guest session</span>
         </div>
       </header>
 
@@ -360,7 +354,7 @@ export default function VerifyPage() {
 
         <div className="submit-row">
           <p>Claims are assessed against evidence. A result is only provided after actual assessment processing.</p>
-          <button type="button" className="primary-button" disabled={!hasValidInput} onClick={reviewSubmission}>Review submission</button>
+          <button type="button" className="primary-button" disabled={!hasValidInput} onClick={reviewSubmission}>Run demo verification</button>
         </div>
       </section>
     </main>
