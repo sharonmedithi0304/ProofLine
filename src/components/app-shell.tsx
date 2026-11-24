@@ -6,6 +6,10 @@ import { usePathname, useRouter } from "next/navigation";
 import { ReactNode, useEffect, useState } from "react";
 import { Role, SESSION_KEY } from "@/lib/proofline";
 import { createClient } from "@/lib/supabase/client";
+import {
+  getActiveOrganizationMembership,
+  getOrganizationMemberships,
+} from "@/lib/supabase/organizations";
 
 const navByRole: Record<Role, { label: string; href: string }[]> = {
   creator: [
@@ -28,6 +32,8 @@ type UserSession = {
   role: Role;
   name: string;
   isDemo: boolean;
+  organizationName: string | null;
+  organizationCount: number;
 };
 
 export function AppShell({
@@ -44,33 +50,58 @@ export function AppShell({
 
   const [session, setSession] = useState<UserSession | null>(null);
   const [loading, setLoading] = useState(true);
+  const [selectionRequired, setSelectionRequired] = useState(false);
 
   useEffect(() => {
     const supabase = createClient();
     let active = true;
 
     async function checkSession() {
+      const {
+        data: { session: authSession },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (!active) return;
+
+      if (sessionError) {
+        setSession(null);
+        setLoading(false);
+        router.replace("/");
+        return;
+      }
+
       const demoSession = sessionStorage.getItem(SESSION_KEY);
 
-      if (demoSession) {
+      if (!authSession && demoSession) {
         try {
           const parsed = JSON.parse(demoSession) as {
-            role: Role;
-            name: string;
+            role?: unknown;
+            name?: unknown;
           };
 
-          if (active) {
+          if (
+            (parsed.role === "admin" ||
+              parsed.role === "reviewer" ||
+              parsed.role === "creator") &&
+            typeof parsed.name === "string"
+          ) {
             setSession({
               role: parsed.role,
               name: parsed.name,
               isDemo: true,
+              organizationName: null,
+              organizationCount: 0,
             });
             setLoading(false);
+            return;
           }
-          return;
         } catch {
-          sessionStorage.removeItem(SESSION_KEY);
+          // Invalid demo state is discarded before checking Supabase Auth.
         }
+        sessionStorage.removeItem(SESSION_KEY);
+      } else if (authSession && demoSession) {
+        sessionStorage.removeItem(SESSION_KEY);
       }
 
       const {
@@ -87,40 +118,48 @@ export function AppShell({
         return;
       }
 
-      const { data: membership, error: membershipError } =
-        await supabase
-          .from("organization_members")
-          .select("role")
-          .eq("user_id", user.id)
-          .limit(1)
-          .maybeSingle();
-
-      if (!active) return;
-
-      if (membershipError || !membership) {
+      let memberships;
+      try {
+        memberships = await getOrganizationMemberships(user.id);
+      } catch {
+        if (!active) return;
         setSession(null);
         setLoading(false);
         router.replace("/");
         return;
       }
 
-      const userRole = membership.role as Role;
+      if (!active) return;
 
-      if (!["admin", "reviewer", "creator"].includes(userRole)) {
+      if (!memberships.length) {
         setSession(null);
         setLoading(false);
         router.replace("/");
+        return;
+      }
+
+      const membership = getActiveOrganizationMembership(
+        user.id,
+        memberships,
+      );
+      if (!membership) {
+        setSession(null);
+        setSelectionRequired(true);
+        setLoading(false);
+        router.replace("/workspace");
         return;
       }
 
       setSession({
-        role: userRole,
+        role: membership.role,
         name:
           user.user_metadata?.full_name ||
           user.user_metadata?.name ||
           user.email ||
           "User",
         isDemo: false,
+        organizationName: membership.organizationName,
+        organizationCount: memberships.length,
       });
 
       setLoading(false);
@@ -141,7 +180,7 @@ export function AppShell({
   }, [router]);
 
   useEffect(() => {
-    if (loading) return;
+    if (loading || selectionRequired) return;
 
     if (!session) {
       router.replace("/");
@@ -151,7 +190,7 @@ export function AppShell({
     if (session.role !== role) {
       router.replace(`/${session.role}`);
     }
-  }, [session, role, router, loading]);
+  }, [session, role, router, loading, selectionRequired]);
 
   if (loading || !session || session.role !== role) {
     return null;
@@ -221,8 +260,9 @@ export function AppShell({
             <strong>{name}</strong>
             <small>
               {role.charAt(0).toUpperCase() + role.slice(1)}
-              {" · "}
-              {session.isDemo ? "Demo" : "Organization"}
+              {session.isDemo
+                ? " · Demo"
+                : ` · ${session.organizationName || "Organization"}`}
             </small>
           </span>
         </div>
@@ -244,6 +284,9 @@ export function AppShell({
           </div>
 
           <div className="header-actions">
+            {!session.isDemo && session.organizationCount > 1 && (
+              <Link href="/workspace">Switch organization</Link>
+            )}
             <Link href="/verify" className="header-link">
               Guest verify
             </Link>

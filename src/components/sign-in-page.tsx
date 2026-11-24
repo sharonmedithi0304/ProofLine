@@ -3,9 +3,14 @@
 
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
+
 import { DEMO_ACCOUNTS, Role, SESSION_KEY } from "@/lib/proofline";
 import { EyeIcon, EyeOffIcon, LockIcon } from "@/components/icons";
 import { createClient } from "@/lib/supabase/client";
+import {
+  getActiveOrganizationMembership,
+  getOrganizationMemberships,
+} from "@/lib/supabase/organizations";
 
 type FormErrors = {
   email?: string;
@@ -25,6 +30,7 @@ export function SignInPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [remember, setRemember] = useState(true);
   const [isSignUp, setIsSignUp] = useState(false);
+  const [needsOrganizationSetup, setNeedsOrganizationSetup] = useState(false);
 
   const [errors, setErrors] = useState<FormErrors>({});
   const [isLoading, setIsLoading] = useState(false);
@@ -62,7 +68,7 @@ export function SignInPage() {
       nextErrors.fullName = "Enter your full name.";
     }
 
-    if (isSignUp && !organizationName.trim()) {
+    if ((isSignUp || needsOrganizationSetup) && !organizationName.trim()) {
       nextErrors.organizationName = "Enter your organization name.";
     }
 
@@ -71,6 +77,7 @@ export function SignInPage() {
   }
 
   async function handleSignUp() {
+    sessionStorage.removeItem(SESSION_KEY);
     const supabase = createClient();
 
     const { data, error } = await supabase.auth.signUp({
@@ -134,6 +141,31 @@ export function SignInPage() {
 
     setIsLoading(true);
 
+    // Recover workspace setup for an authenticated user.
+    if (needsOrganizationSetup) {
+      const supabase = createClient();
+
+      const { error: organizationError } = await supabase.rpc(
+        "create_organization",
+        {
+          p_name: organizationName.trim(),
+        }
+      );
+
+      if (organizationError) {
+        setIsLoading(false);
+        setNotice(`Workspace creation failed: ${organizationError.message}`);
+        return;
+      }
+
+      localStorage.removeItem("proofline_pending_organization");
+      setNeedsOrganizationSetup(false);
+      setIsLoading(false);
+      router.push("/admin");
+      router.refresh();
+      return;
+    }
+
     // Demo login remains separate from real Supabase authentication.
     if (!isSignUp) {
       const account = Object.entries(DEMO_ACCOUNTS).find(
@@ -144,6 +176,14 @@ export function SignInPage() {
 
       if (account) {
         const role = account[0] as Role;
+        const supabase = createClient();
+        const { error: signOutError } = await supabase.auth.signOut();
+
+        if (signOutError) {
+          setIsLoading(false);
+          setNotice("Unable to end the existing workspace session. Try again.");
+          return;
+        }
 
         sessionStorage.setItem(
           SESSION_KEY,
@@ -166,6 +206,7 @@ export function SignInPage() {
     }
 
     // Real Supabase login.
+    sessionStorage.removeItem(SESSION_KEY);
     const supabase = createClient();
 
     const { data, error } = await supabase.auth.signInWithPassword({
@@ -183,60 +224,45 @@ export function SignInPage() {
     }
 
     // Check organization membership.
-    const { data: membership, error: membershipError } = await supabase
-      .from("organization_members")
-      .select("role, organization_id")
-      .eq("user_id", data.user.id)
-      .limit(1)
-      .maybeSingle();
+    let memberships;
+    try {
+      memberships = await getOrganizationMemberships(data.user.id);
+    } catch {
+      await supabase.auth.signOut();
+      setIsLoading(false);
+      setNotice("Unable to verify your organization memberships. Try again.");
+      return;
+    }
 
-    // Finish organization setup for a newly verified user.
-    if (!membership && !membershipError) {
+    // Recover workspace setup for a newly verified user.
+    if (!memberships.length) {
       const pendingOrganization = localStorage.getItem(
         "proofline_pending_organization"
       );
 
       if (pendingOrganization) {
-        const { error: organizationError } = await supabase.rpc(
-          "create_organization",
-          {
-            p_name: pendingOrganization,
-          }
-        );
-
-        if (!organizationError) {
-          localStorage.removeItem("proofline_pending_organization");
-          setIsLoading(false);
-          router.push("/admin");
-          router.refresh();
-          return;
-        }
-
-        setNotice(
-          `Organization setup failed: ${organizationError.message}`
-        );
-      } else {
-        setNotice(
-          "Your account is authenticated, but it has not been assigned to an organization. Contact your administrator."
-        );
+        setOrganizationName(pendingOrganization);
       }
 
-      await supabase.auth.signOut();
+      setNeedsOrganizationSetup(true);
       setIsLoading(false);
+      setNotice(
+        "Your account is authenticated but has no organization. Enter your organization name below to finish setup."
+      );
       return;
     }
 
-    if (membershipError || !membership) {
-      await supabase.auth.signOut();
+    const membership = getActiveOrganizationMembership(
+      data.user.id,
+      memberships,
+    );
+    if (!membership) {
       setIsLoading(false);
-
-      if (!notice) {
-        setNotice("Unable to verify your organization membership.");
-      }
+      router.push("/workspace");
       return;
     }
 
-    const role = membership.role as Role;
+    const role = membership.role;
 
     if (!["admin", "reviewer", "creator"].includes(role)) {
       await supabase.auth.signOut();
@@ -318,76 +344,78 @@ export function SignInPage() {
             <p className="section-kicker">Company workspace</p>
 
             <h2>
-              {isSignUp
-                ? "Create your workspace"
-                : "Sign in to your workspace"}
+              {needsOrganizationSetup
+                ? "Finish creating your workspace"
+                : isSignUp
+                  ? "Create your workspace"
+                  : "Sign in to your workspace"}
             </h2>
 
             <p>
-              {isSignUp
-                ? "Create your account and set up your organization."
-                : "Employees, admins and reviewers sign in using company credentials."}
+              {needsOrganizationSetup
+                ? "Your account is verified. Set up your organization to continue."
+                : isSignUp
+                  ? "Create your account and set up your organization."
+                  : "Employees, admins and reviewers sign in using company credentials."}
             </p>
           </div>
 
           <form onSubmit={handleSubmit} noValidate>
             {isSignUp && (
-              <>
-                <div className="field-group">
-                  <label htmlFor="fullName">Full name</label>
-                  <input
-                    id="fullName"
-                    name="fullName"
-                    type="text"
-                    autoComplete="name"
-                    placeholder="Your full name"
-                    value={fullName}
-                    aria-invalid={Boolean(errors.fullName)}
-                    onChange={(event) => {
-                      setFullName(event.target.value);
-                      if (errors.fullName) {
-                        setErrors((current) => ({
-                          ...current,
-                          fullName: undefined,
-                        }));
-                      }
-                    }}
-                  />
+              <div className="field-group">
+                <label htmlFor="fullName">Full name</label>
+                <input
+                  id="fullName"
+                  name="fullName"
+                  type="text"
+                  autoComplete="name"
+                  placeholder="Your full name"
+                  value={fullName}
+                  aria-invalid={Boolean(errors.fullName)}
+                  onChange={(event) => {
+                    setFullName(event.target.value);
+                    if (errors.fullName) {
+                      setErrors((current) => ({
+                        ...current,
+                        fullName: undefined,
+                      }));
+                    }
+                  }}
+                />
+                {errors.fullName && (
+                  <p className="field-error" role="alert">
+                    {errors.fullName}
+                  </p>
+                )}
+              </div>
+            )}
 
-                  {errors.fullName && (
-                    <p className="field-error" role="alert">
-                      {errors.fullName}
-                    </p>
-                  )}
-                </div>
-
-                <div className="field-group">
-                  <label htmlFor="organizationName">Organization name</label>
-                  <input
-                    id="organizationName"
-                    name="organizationName"
-                    type="text"
-                    placeholder="Company or team name"
-                    value={organizationName}
-                    aria-invalid={Boolean(errors.organizationName)}
-                    onChange={(event) => {
-                      setOrganizationName(event.target.value);
-                      if (errors.organizationName) {
-                        setErrors((current) => ({
-                          ...current,
-                          organizationName: undefined,
-                        }));
-                      }
-                    }}
-                  />
-
-                  {errors.organizationName && (
-                    <p className="field-error" role="alert">
-                      {errors.organizationName}
-                    </p>
-                  )}
-                </div>
-              </>
+            {(isSignUp || needsOrganizationSetup) && (
+              <div className="field-group">
+                <label htmlFor="organizationName">Organization name</label>
+                <input
+                  id="organizationName"
+                  name="organizationName"
+                  type="text"
+                  placeholder="Company or team name"
+                  value={organizationName}
+                  aria-invalid={Boolean(errors.organizationName)}
+                  onChange={(event) => {
+                    setOrganizationName(event.target.value);
+                    if (errors.organizationName) {
+                      setErrors((current) => ({
+                        ...current,
+                        organizationName: undefined,
+                      }));
+                    }
+                  }}
+                />
+                {errors.organizationName && (
+                  <p className="field-error" role="alert">
+                    {errors.organizationName}
+                  </p>
+                )}
+              </div>
             )}
 
             <div className="field-group">
@@ -444,7 +472,9 @@ export function SignInPage() {
                   type={showPassword ? "text" : "password"}
                   autoComplete={isSignUp ? "new-password" : "current-password"}
                   placeholder={
-                    isSignUp ? "Create a password (8+ characters)" : "Enter your password"
+                    isSignUp
+                      ? "Create a password (8+ characters)"
+                      : "Enter your password"
                   }
                   value={password}
                   aria-invalid={Boolean(errors.password)}
@@ -467,9 +497,7 @@ export function SignInPage() {
                   className="visibility-button"
                   aria-label={showPassword ? "Hide password" : "Show password"}
                   aria-pressed={showPassword}
-                  onClick={() =>
-                    setShowPassword((current) => !current)
-                  }
+                  onClick={() => setShowPassword((current) => !current)}
                 >
                   {showPassword ? <EyeOffIcon /> : <EyeIcon />}
                 </button>
@@ -508,8 +536,14 @@ export function SignInPage() {
               {isLoading ? (
                 <>
                   <span className="spinner" aria-hidden="true" />
-                  {isSignUp ? "Creating account" : "Signing in"}
+                  {needsOrganizationSetup
+                    ? "Creating workspace"
+                    : isSignUp
+                      ? "Creating account"
+                      : "Signing in"}
                 </>
+              ) : needsOrganizationSetup ? (
+                "Create workspace"
               ) : isSignUp ? (
                 "Create account"
               ) : (
@@ -518,25 +552,27 @@ export function SignInPage() {
             </button>
           </form>
 
-          <div style={{ textAlign: "center", marginTop: "16px" }}>
-            <span style={{ color: "var(--text-secondary, #888)" }}>
-              {isSignUp
-                ? "Already have an account? "
-                : "New to ProofLine? "}
-            </span>
+          {!needsOrganizationSetup && (
+            <div style={{ textAlign: "center", marginTop: "16px" }}>
+              <span style={{ color: "var(--text-secondary, #888)" }}>
+                {isSignUp
+                  ? "Already have an account? "
+                  : "New to ProofLine? "}
+              </span>
 
-            <button
-              type="button"
-              className="forgot-button"
-              onClick={() => {
-                setIsSignUp((current) => !current);
-                setErrors({});
-                setNotice("");
-              }}
-            >
-              {isSignUp ? "Sign in" : "Create an account"}
-            </button>
-          </div>
+              <button
+                type="button"
+                className="forgot-button"
+                onClick={() => {
+                  setIsSignUp((current) => !current);
+                  setErrors({});
+                  setNotice("");
+                }}
+              >
+                {isSignUp ? "Sign in" : "Create an account"}
+              </button>
+            </div>
+          )}
 
           <div className="guest-section">
             <div>
@@ -552,13 +588,11 @@ export function SignInPage() {
             </a>
           </div>
 
-          {!isSignUp && (
+          {!isSignUp && !needsOrganizationSetup && (
             <details
               className="demo-disclosure"
               open={demoOpen}
-              onToggle={(event) =>
-                setDemoOpen(event.currentTarget.open)
-              }
+              onToggle={(event) => setDemoOpen(event.currentTarget.open)}
             >
               <summary>Judge Demo Access</summary>
 

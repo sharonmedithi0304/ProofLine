@@ -196,20 +196,24 @@ export default function VerifyPage() {
                 <p>This result uses deterministic demonstration rules only. It is not live AI, OCR, web research, or a human approval.</p>
               </div>
             </div>
-            <div className="finding-list">
-              {findings.map((finding) => (
+            {method === "images" ? (
+              <p className="inline-note">OCR and visual analysis were not performed. No findings or evidence associations were generated for these images.</p>
+            ) : (
+              <div className="finding-list">
+                {findings.map((finding) => (
                 <article className="finding-card" key={finding.id}>
                   <div className="finding-top"><span className={`severity ${finding.severity.toLowerCase()}`}>{finding.severity}</span><span>{finding.category}</span></div>
                   <h2>{finding.title}</h2>
-                  <p className="finding-verdict">{finding.verdict} · {finding.confidence}% confidence</p>
+                  <p className="finding-verdict">{finding.verdict} · Deterministic rule result, not a probability</p>
                   <p>{finding.explanation}</p>
                   <div className="finding-guideline"><strong>Guideline:</strong> {finding.guidelineTitle}</div>
                   <div className="finding-guideline"><strong>Demo evidence:</strong> {finding.evidenceTitle}</div>
                   <div className="correction"><strong>Suggested correction</strong><p>{finding.correction}</p></div>
                   <small>{finding.automatedAssessment}</small>
                 </article>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
 
             <div className="review-actions">
               <button type="button" className="secondary-button" onClick={() => setReviewing(false)}>Edit submission</button>

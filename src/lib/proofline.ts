@@ -24,6 +24,13 @@ export type Submission = {
   title: string;
   content: string;
   format: "Text" | "Image" | "PDF";
+  attachment?: {
+    name: string;
+    size: number;
+    type: string;
+    path?: string;
+    organizationId?: string;
+  };
   creator: string;
   submittedAt: string;
   status: SubmissionStatus;
@@ -105,6 +112,8 @@ export function saveStore(store: DemoStore) {
 }
 
 export function runDemoAnalysis(content: string, format: Submission["format"]): Finding[] {
+  if (format === "Image") return [];
+
   const lower = content.toLowerCase();
   const findings: Finding[] = [];
   if (/\b100%\s*(eco-friendly|guaranteed|effective|clinical)/i.test(lower)) {
@@ -136,9 +145,6 @@ export function runDemoAnalysis(content: string, format: Submission["format"]): 
       verdict: "Inconclusive", confidence: 55, correction: "Preserve direct, evidence-qualified wording.",
       automatedAssessment: "DEMO ANALYSIS - Simulated verification",
     });
-  }
-  if (format === "Image") {
-    findings[0].explanation += " Image OCR and visual analysis were not performed.";
   }
   if (format === "PDF") {
     findings[0].explanation += " PDF text extraction was not performed.";
