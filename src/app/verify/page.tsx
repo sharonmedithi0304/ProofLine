@@ -13,6 +13,7 @@ type ImageFile = {
 
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024;
+const MAX_IMAGES = 5;
 const MAX_PDF_SIZE = 20 * 1024 * 1024;
 const TEXT_LIMIT = 5000;
 
@@ -72,11 +73,19 @@ export default function VerifyPage() {
     document.documentElement.dataset.theme = "light";
   }, []);
 
+  const imagesRef = useRef<ImageFile[]>([]);
+
+  useEffect(() => {
+    imagesRef.current = images;
+  }, [images]);
+
+  // Revoke preview URLs only when the page unmounts, not on every change,
+  // so previews that are still on screen keep working.
   useEffect(() => {
     return () => {
-      images.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+      imagesRef.current.forEach((item) => URL.revokeObjectURL(item.previewUrl));
     };
-  }, [images]);
+  }, []);
 
   function toggleTheme() {
     const nextTheme = theme === "light" ? "dark" : "light";
@@ -89,6 +98,7 @@ export default function VerifyPage() {
     if (!fileList) return;
     const incoming = Array.from(fileList);
     const accepted: ImageFile[] = [];
+    const slots = MAX_IMAGES - images.length;
     let error = "";
 
     incoming.forEach((file) => {
@@ -96,6 +106,9 @@ export default function VerifyPage() {
         error = "Choose a PNG, JPG, JPEG, or WEBP image.";
       } else if (file.size > MAX_IMAGE_SIZE) {
         error = "Each image must be smaller than 10 MB.";
+      } else if (accepted.length >= slots) {
+        // Don't create a preview URL for files that won't be kept.
+        error = `You can add up to ${MAX_IMAGES} images. Extra files were skipped.`;
       } else {
         accepted.push({ file, previewUrl: URL.createObjectURL(file) });
       }
@@ -103,15 +116,14 @@ export default function VerifyPage() {
 
     setImageError(error);
     if (accepted.length) {
-      setImages((current) => [...current, ...accepted].slice(0, 5));
+      setImages((current) => [...current, ...accepted]);
     }
   }
 
   function removeImage(index: number) {
-    setImages((current) => {
-      URL.revokeObjectURL(current[index].previewUrl);
-      return current.filter((_, itemIndex) => itemIndex !== index);
-    });
+    URL.revokeObjectURL(images[index].previewUrl);
+    setImages((current) => current.filter((_, itemIndex) => itemIndex !== index));
+    setImageError("");
   }
 
   function addPdf(fileList: FileList | null) {
@@ -137,8 +149,8 @@ export default function VerifyPage() {
   }
 
   const hasValidInput =
-    (method === "images" && images.length > 0 && !imageError) ||
-    (method === "pdf" && pdf !== null && !pdfError) ||
+    (method === "images" && images.length > 0) ||
+    (method === "pdf" && pdf !== null) ||
     (method === "text" && text.trim().length > 0);
 
   function reviewSubmission() {

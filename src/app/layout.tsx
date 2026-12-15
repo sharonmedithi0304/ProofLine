@@ -12,7 +12,15 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              'try{document.documentElement.dataset.theme=window.localStorage.getItem("proofline-theme")==="dark"?"dark":"light"}catch(e){}',
+          }}
+        />
+      </head>
       <body>{children}</body>
     </html>
   );
