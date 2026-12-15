@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { EyeIcon, EyeOffIcon, LockIcon } from "@/components/icons";
 
@@ -239,9 +240,9 @@ export function SignInPage() {
               <p className="guest-copy">Anyone can verify product claims without creating an account.</p>
               <span className="no-login">No login required.</span>
             </div>
-            <a className="guest-link" href="/verify">
+            <Link className="guest-link" href="/verify">
               Verify a product as guest <span aria-hidden="true">→</span>
-            </a>
+            </Link>
           </div>
 
           <details
